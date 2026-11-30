@@ -11,7 +11,7 @@ const OMR = (() => {
     const t = Math.floor(q / L.ROWS), r = q % L.ROWS, rh = (L.yBot[t] - L.yTop[t]) / L.ROWS;
     return { x: L.xLines[t][o], y: L.yTop[t] + r * rh, w: L.xLines[t][o + 1] - L.xLines[t][o], h: rh };
   };
-  const DEF = { tEmpty: 0.03, tMark: 0.055, tFull: 0.6, tStrike: 5.2 };
+  const DEF = { tEmpty: 0.03, tMark: 0.055, tFull: 0.6, tStrike: 4.0, tSpan: 0.64 };
 
   function toGray(img) {
     const { data, width: w, height: h } = img, g = new Uint8Array(w * h);
@@ -218,7 +218,7 @@ const OMR = (() => {
     }
     return out;
   }
-  // garis pembatalan: garis mendatar terpanjang (boleh sedikit miring) dibagi tebal goresan
+  // garis pembatalan: [garis mendatar terpanjang / tebal goresan, panjang garis / lebar seluruh tanda]
   function strikeLen(m, letter) {
     const th = [];
     for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
@@ -229,10 +229,10 @@ const OMR = (() => {
       let d = y; while (d < NY - 1 && m[(d + 1) * NX + x]) d++;
       th.push(Math.min(b - a + 1, d - c + 1));
     }
-    const ink = th.length; if (ink < 8) return 0;
+    const ink = th.length; if (ink < 8) return [0, 0];
     th.sort((p, q) => p - q);
     const t = th[Math.floor(ink / 2)];
-    let bestV = 0;
+    let bestV = 0, bestRun = 0;
     for (let s = -6; s <= 6; s++) {
       const slope = s * 0.05;
       for (let y0 = 0; y0 < NY; y0++) {
@@ -245,6 +245,19 @@ const OMR = (() => {
           else if (cur > 0 && gap < 1) gap++;
           else { cur = 0; gap = 0; }
         }
+        if (s >= -3 && s <= 3) {
+          // untuk lebar coretan: pita 2 baris dan celah 2 agar garis tipis/terputus tetap utuh
+          let c2 = 0, g2 = 0;
+          for (let x = 0; x < NX; x++) {
+            const y = Math.round(y0 + slope * (x - NX / 2));
+            if (y < 0 || y >= NY) { c2 = 0; g2 = 0; continue; }
+            const i = y * NX + x; if (letter[i]) continue;
+            const d = m[i] || (y + 1 < NY && m[i + NX] && !letter[i + NX]);
+            if (d) { c2 += 1 + g2; g2 = 0; if (c2 > bestRun) bestRun = c2; }
+            else if (c2 > 0 && g2 < 2) g2++;
+            else { c2 = 0; g2 = 0; }
+          }
+        }
         const v = best / t; if (v <= bestV) continue;
         // harus ada tinta di atas DAN di bawah garis (busur lingkaran hanya satu sisi)
         let above = 0, below = 0;
@@ -255,7 +268,12 @@ const OMR = (() => {
         if (Math.min(above, below) >= 0.15 * ink) bestV = v;
       }
     }
-    return bestV;
+    // lebar tinta (persentil 3–97 posisi x, di luar huruf cetak)
+    const xs = [];
+    for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) { const i = y * NX + x; if (m[i] && !letter[i]) xs.push(x); }
+    xs.sort((p, q) => p - q);
+    const width = xs[Math.floor(xs.length * 97 / 100)] - xs[Math.floor(xs.length * 3 / 100)] + 1;
+    return [bestV, bestRun / width];
   }
   function decide(cells, labels) {
     const xs = [], tn = [], co = [];
@@ -265,7 +283,8 @@ const OMR = (() => {
     else if (xs.length > 1) { status = 'ganda'; note = 'tanda di ' + xs.map(i => labels[i]).join(','); }
     else if (tn.length === 1) { choice = tn[0]; status = 'ragu'; note = 'tanda kurang tegas' + (co.length ? ', ada coretan' : ''); }
     else if (tn.length > 1) { status = 'ganda'; note = 'tanda di ' + tn.map(i => labels[i]).join(','); }
-    else { status = 'kosong'; if (co.length) note = 'semua dicoret/dibatalkan'; }
+    // semua tanda dicoret: dihitung kosong, tapi ditandai ragu agar guru memeriksa
+    else { status = co.length ? 'ragu' : 'kosong'; if (co.length) note = 'semua tanda terbaca dicoret/dibatalkan'; }
     return { choice: choice === null ? null : labels[choice], status, note, marks: cells.map(c => c.st), cells };
   }
 
@@ -285,9 +304,9 @@ const OMR = (() => {
       const letter = [0, 1, 2, 3, 4].map(o => letterMask(raw.map(r => r[o])));
       for (let r = 0; r < L.ROWS && t * L.ROWS + r < n; r++) {
         answers.push(decide([0, 1, 2, 3, 4].map(o => {
-          const c = raw[r][o], extra = c.fill - base[o], strike = strikeLen(c.m, letter[o]);
-          const st = (c.fill >= th.tFull || strike >= th.tStrike) ? 'coret' : extra >= th.tMark ? 'x' : extra >= th.tEmpty ? 'tanda' : 'kosong';
-          return { st, extra, strike };
+          const c = raw[r][o], extra = c.fill - base[o], [strike, span] = strikeLen(c.m, letter[o]);
+          const st = (c.fill >= th.tFull || (strike >= th.tStrike && span >= th.tSpan)) ? 'coret' : extra >= th.tMark ? 'x' : extra >= th.tEmpty ? 'tanda' : 'kosong';
+          return { st, extra, strike, span };
         }), LET));
       }
     }

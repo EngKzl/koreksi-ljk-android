@@ -56,11 +56,12 @@ object Layout {
 
 /**
  * tEmpty/tMark = tambahan tinta (di luar huruf cetak) agar kotak dianggap bertanda lemah/tegas,
- * tFull = kotak dihitamkan, tStrike = panjang garis mendatar (pembatalan) dalam satuan tebal goresan.
+ * tFull = kotak dihitamkan, tStrike = panjang garis mendatar (pembatalan) dalam satuan tebal goresan,
+ * tSpan = panjang garis itu relatif lebar seluruh tanda (coretan membentang melintasi silang; silang biasa tidak).
  */
-data class Thresholds(val tEmpty: Double = 0.03, val tMark: Double = 0.055, val tFull: Double = 0.6, val tStrike: Double = 5.2)
+data class Thresholds(val tEmpty: Double = 0.03, val tMark: Double = 0.055, val tFull: Double = 0.6, val tStrike: Double = 4.0, val tSpan: Double = 0.64)
 
-data class Cell(val st: String, val fill: Double, val extra: Double, val strike: Double)
+data class Cell(val st: String, val fill: Double, val extra: Double, val strike: Double, val span: Double = 0.0)
 
 /** marks: "kosong" | "x" | "tanda" | "coret" ; status: ok | ragu | ganda | kosong */
 data class Decision(val choice: String?, val status: String, val note: String, val marks: List<String>, val cells: List<Cell> = emptyList())
@@ -410,7 +411,7 @@ object Omr {
      * Ukuran garis pembatalan: panjang garis mendatar terpanjang (boleh sedikit miring) dibagi tebal goresan.
      * Piksel huruf cetak ([letter]) tidak dihitung dan tidak memutus garis.
      */
-    private fun strikeLen(m: IntArray, letter: BooleanArray): Double {
+    private fun strikeLen(m: IntArray, letter: BooleanArray): DoubleArray {
         // tebal goresan: median dari min(panjang lari mendatar, tegak) tiap piksel tinta
         val th = ArrayList<Int>()
         for (y in 0 until NY) for (x in 0 until NX) {
@@ -423,10 +424,11 @@ object Omr {
             th.add(min(b - a + 1, d - c + 1))
         }
         val ink = th.size
-        if (ink < 8) return 0.0
+        if (ink < 8) return doubleArrayOf(0.0, 0.0)
         th.sort()
         val t = th[ink / 2].toDouble()
         var bestV = 0.0
+        var bestRun = 0
         for (s in -6..6) {
             val slope = s * 0.05
             for (y0 in 0 until NY) {
@@ -439,6 +441,20 @@ object Omr {
                     if (m[i] == 1) { cur += 1 + gap; gap = 0; if (cur > best) best = cur }
                     else if (cur > 0 && gap < 1) gap++
                     else { cur = 0; gap = 0 }
+                }
+                if (s in -3..3) {
+                    // untuk lebar coretan: pita 2 baris dan celah 2 agar garis tipis/terputus tetap utuh
+                    var c2 = 0; var g2 = 0
+                    for (x in 0 until NX) {
+                        val y = (y0 + slope * (x - NX / 2)).roundToInt()
+                        if (y !in 0 until NY) { c2 = 0; g2 = 0; continue }
+                        val i = y * NX + x
+                        if (letter[i]) continue
+                        val d = m[i] == 1 || (y + 1 < NY && m[i + NX] == 1 && !letter[i + NX])
+                        if (d) { c2 += 1 + g2; g2 = 0; if (c2 > bestRun) bestRun = c2 }
+                        else if (c2 > 0 && g2 < 2) g2++
+                        else { c2 = 0; g2 = 0 }
+                    }
                 }
                 val v = best / t
                 if (v <= bestV) continue
@@ -456,7 +472,12 @@ object Omr {
                 if (min(above, below) >= 0.15 * ink) bestV = v
             }
         }
-        return bestV
+        // lebar tinta (persentil 3–97 posisi x, di luar huruf cetak)
+        val xs = ArrayList<Int>(ink)
+        for (y in 0 until NY) for (x in 0 until NX) { val i = y * NX + x; if (m[i] == 1 && !letter[i]) xs.add(x) }
+        xs.sort()
+        val width = (xs[xs.size * 97 / 100] - xs[xs.size * 3 / 100] + 1).toDouble()
+        return doubleArrayOf(bestV, bestRun / width)
     }
 
     private class Raw(val m: IntArray, val fill: Double)
@@ -498,7 +519,8 @@ object Omr {
             xs.size > 1 -> { status = "ganda"; note = "tanda di " + xs.joinToString(",") { labels[it] } }
             tn.size == 1 -> { choice = tn[0]; status = "ragu"; note = "tanda kurang tegas" + if (co.isNotEmpty()) ", ada coretan" else "" }
             tn.size > 1 -> { status = "ganda"; note = "tanda di " + tn.joinToString(",") { labels[it] } }
-            else -> { status = "kosong"; if (co.isNotEmpty()) note = "semua dicoret/dibatalkan" }
+            // semua tanda dicoret: dihitung kosong, tapi ditandai ragu agar guru memeriksa
+            else -> { status = if (co.isNotEmpty()) "ragu" else "kosong"; if (co.isNotEmpty()) note = "semua tanda terbaca dicoret/dibatalkan" }
         }
         return Decision(choice?.let { labels[it] }, status, note, cells.map { it.st }, cells)
     }
@@ -527,14 +549,14 @@ object Omr {
                 val cells = (0 until 5).map { o ->
                     val c = raw[r][o]
                     val extra = c.fill - base[o]
-                    val strike = strikeLen(c.m, letter[o])
+                    val (strike, span) = strikeLen(c.m, letter[o])
                     val st = when {
-                        c.fill >= th.tFull || strike >= th.tStrike -> "coret"
+                        c.fill >= th.tFull || (strike >= th.tStrike && span >= th.tSpan) -> "coret"
                         extra >= th.tMark -> "x"
                         extra >= th.tEmpty -> "tanda"
                         else -> "kosong"
                     }
-                    Cell(st, c.fill, extra, strike)
+                    Cell(st, c.fill, extra, strike, span)
                 }
                 answers.add(decide(cells, LET))
             }

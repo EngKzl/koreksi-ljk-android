@@ -27,7 +27,7 @@ class OmrTest {
         var err = 0
         ans.forEachIndexed { i, (a, s) ->
             val g = r.answers[i]
-            val gs = if (g.status == "ragu") "ok" else g.status
+            val gs = if (g.status == "ragu") (if (g.choice == null) "kosong" else "ok") else g.status
             if (g.choice != a || gs != s) { err++; println("seed $seed q${i + 1}: $a/$s -> ${g.choice}/${g.status} ${g.marks}") }
         }
         return err
