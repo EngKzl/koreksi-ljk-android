@@ -384,6 +384,28 @@ object Omr {
             prof[k] = c.toDouble() / m
         }
         val sm = DoubleArray(bins) { k -> prof[k] + (if (k > 0) prof[k - 1] else 0.0) + (if (k < bins - 1) prof[k + 1] else 0.0) }
+        val toK = { v: Double -> ((v - lo) / (hi - lo) * bins).toInt().coerceIn(0, bins - 1) }
+        val toV = { k: Int -> lo + (k + 0.5) * (hi - lo) / bins }
+        if (!vertical) {
+            // garis baris ditelusuri berurutan dari atas: tiap garis dicari dekat garis sebelumnya + jarak baris,
+            // sehingga ikut bergeser bila kertas melengkung (jarak antarbaris tidak seragam)
+            val n = expected.size
+            val pitch0 = expected[1] - expected[0]
+            val pos = DoubleArray(n)
+            var found = 0
+            var pitch = pitch0
+            for (i in 0 until n) {
+                val pred = if (i == 0) expected[0] else pos[i - 1] + pitch
+                val w = if (i == 0) win else 0.35 * pitch0
+                var bk = toK(pred - w)
+                for (k in toK(pred - w)..toK(pred + w)) if (sm[k] > sm[bk]) bk = k
+                if (sm[bk] >= 0.5) {
+                    pos[i] = toV(bk); found++
+                    if (i > 0) pitch = (pos[i] - pos[i - 1]).coerceIn(0.8 * pitch0, 1.25 * pitch0)
+                } else pos[i] = pred
+            }
+            return if (found >= n * 0.6) pos else null
+        }
         val off = arrayOfNulls<Double>(expected.size)
         var found = 0
         for (i in expected.indices) {

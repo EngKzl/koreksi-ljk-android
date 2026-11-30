@@ -28,7 +28,8 @@ Pemilik: Sugeng (guru TKR). Bahasa antarmuka & komunikasi: **Bahasa Indonesia**.
 - `worker.js` — Worker Cloudflare.
 - `docs/contoh-ljk/` — scan LJK kosong (dasar pengukuran tata letak), contoh terisi dari guru (acuan aturan tanda),
   screenshot hasil HP v1.0.9 (kasus silang tak sempurna terbaca coretan), foto asli LJK Amri (XII TSM 1) + jawaban benarnya
-  (`foto-amri-xii-tsm1.txt`, format sama dengan berkas kunci uji) dan screenshot hasil HP-nya.
+  (`foto-amri-xii-tsm1.txt`, format sama dengan berkas kunci uji) dan screenshot hasil HP-nya, serta foto kunci jawaban
+  (`foto-kunci-xii-teknik-sepeda-motor.*`: foto miring 90°, kertas melengkung — kasus baris tabel kanan bergeser).
 - `tools/buat_ljk_sintetis.py` — membuat foto sintetis + kunci kebenaran; `tools/uji_web.js` — menguji mesin web.
 - Uji Android: `app/src/test/.../OmrTest.kt` (3 foto sintetis di `app/src/test/resources`).
 
@@ -41,7 +42,9 @@ Pemilik: Sugeng (guru TKR). Bahasa antarmuka & komunikasi: **Bahasa Indonesia**.
 - Kelas: X/XI/XII · TSM, TKR, DKV, MP, AK, BR · rombel 1–6 (mis. "XI AK 2"). Rekap & Excel per kelas.
 
 ## Mesin baca (ringkas)
-Ambang adaptif → dua tabel (komponen berongga + garis RANSAC) → arah lembar dari tinta kop & nomor → garis kisi per tabel →
+Ambang adaptif → dua tabel (komponen berongga + garis RANSAC) → arah lembar dari tinta kop & nomor → garis kisi per tabel
+(garis kolom: dicari di sekitar posisi seragam; garis baris: **ditelusuri berurutan dari atas**, tiap garis dicari dekat
+garis sebelumnya + jarak baris, agar ikut bergeser pada kertas melengkung) →
 huruf cetak per kolom diabaikan → tinta tambahan = tanda.
 - Tinta tambahan = isi kotak − dasar kolom (kuartil bawah 13 baris terdekat, menyerap bayangan) − nilai terendah ke-2 di baris itu
   (menyerap garis tabel/bayangan yang melintasi seluruh baris).
@@ -54,7 +57,7 @@ huruf cetak per kolom diabaikan → tinta tambahan = tanda.
 ## Cara menguji
 - Web: `python3 tools/buat_ljk_sintetis.py <seed> <putar> <perspektif> /tmp/cek/sN` (beberapa kali) lalu `node tools/uji_web.js /tmp/cek`.
 - Android: `gradle :app:testDebugUnitTest` (di CI). Contoh guru `docs/contoh-ljk/ljk-terisi-contoh-guru.jpg` harus terbaca:
-  1 C · 2 C · 3 D · 4 ganda · 5 kosong · 6 C. Foto Amri harus 50/50 sesuai `foto-amri-xii-tsm1.txt`.
+  1 C · 2 C · 3 D · 4 ganda · 5 kosong · 6 C. Foto Amri dan foto kunci harus 50/50 sesuai berkas `.txt`-nya.
 
 ## Riwayat
 - v1.0.7 rilis Android pertama · v1.0.8 pindah ke LJK asli sekolah + rekap per kelas
@@ -62,3 +65,4 @@ huruf cetak per kolom diabaikan → tinta tambahan = tanda.
 - v1.0.10 silang tak sempurna tidak lagi terbaca coretan (syarat `tSpan`)
 - v1.0.12 dasar per-baris & per-kolom lokal (bayangan/garis tabel tidak lagi jadi tanda "ragu"), syarat coretan diperketat.
   Foto Amri: 50/50 benar di resolusi 1300–2576 px, ragu turun dari 7–11 menjadi 1–6.
+- v1.0.13 garis baris ditelusuri berurutan (kertas melengkung). Foto kunci: dari 9–12 salah (soal 33–46) menjadi 50/50.

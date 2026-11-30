@@ -188,6 +188,21 @@ const OMR = (() => {
     }
     const sm = k => prof[k] + (k > 0 ? prof[k - 1] : 0) + (k < bins - 1 ? prof[k + 1] : 0);
     const clamp = k => Math.min(bins - 1, Math.max(0, Math.trunc(k)));
+    if (!vertical) {
+      // garis baris ditelusuri berurutan dari atas: tiap garis dicari dekat garis sebelumnya + jarak baris,
+      // sehingga ikut bergeser bila kertas melengkung (jarak antarbaris tidak seragam)
+      const toK = v => clamp((v - lo) / (hi - lo) * bins), toV = k => lo + (k + 0.5) * (hi - lo) / bins;
+      const n = expected.length, pitch0 = expected[1] - expected[0], pos = [];
+      let found = 0, pitch = pitch0;
+      for (let i = 0; i < n; i++) {
+        const pred = i === 0 ? expected[0] : pos[i - 1] + pitch, w = i === 0 ? win : 0.35 * pitch0;
+        let bk = toK(pred - w);
+        for (let k = toK(pred - w); k <= toK(pred + w); k++) if (sm(k) > sm(bk)) bk = k;
+        if (sm(bk) >= 0.5) { pos.push(toV(bk)); found++; if (i > 0) pitch = Math.min(1.25 * pitch0, Math.max(0.8 * pitch0, pos[i] - pos[i - 1])); }
+        else pos.push(pred);
+      }
+      return found >= n * 0.6 ? pos : null;
+    }
     const off = expected.map(e => {
       const k0 = clamp((e - win - lo) / (hi - lo) * bins), k1 = clamp((e + win - lo) / (hi - lo) * bins);
       let bk = k0; for (let k = k0; k <= k1; k++) if (sm(k) > sm(bk)) bk = k;
