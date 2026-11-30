@@ -178,12 +178,87 @@ const OMR = (() => {
     return res;
   }
 
+  // ---------- lengkung tepi tabel ----------
+  // Peta persegi satuan tabel → piksel foto: homografi + koreksi lengkung tepi (interpolasi Coons)
+  function tableMap(ht, rT, rB, rL, rR) {
+    const at = (r, s) => { const k = r.length - 1, f = Math.min(1, Math.max(0, s)) * k, i = Math.min(Math.floor(f), k - 1), w = f - i; return [r[i][0] * (1 - w) + r[i + 1][0] * w, r[i][1] * (1 - w) + r[i + 1][1] * w]; };
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const c00 = mid(rT[0], rL[0]), c10 = mid(rT[rT.length - 1], rR[0]), c01 = mid(rB[0], rL[rL.length - 1]), c11 = mid(rB[rB.length - 1], rR[rR.length - 1]);
+    return {
+      ht, map(u, v) {
+        const p = apply(ht, u, v), t = at(rT, u), b = at(rB, u), l = at(rL, v), r = at(rR, v);
+        const uc = Math.min(1, Math.max(0, u)), vc = Math.min(1, Math.max(0, v));
+        for (let k = 0; k < 2; k++) p[k] += (1 - vc) * t[k] + vc * b[k] + (1 - uc) * l[k] + uc * r[k] - ((1 - uc) * (1 - vc) * c00[k] + uc * (1 - vc) * c10[k] + (1 - uc) * vc * c01[k] + uc * vc * c11[k]);
+        return p;
+      }
+    };
+  }
+  const EK = 41;
+  // pergeseran tepi tabel sebenarnya terhadap tepi lurus homografi. edge: 0 atas, 1 bawah, 2 kiri, 3 kanan.
+  // sep = jarak ke garis sejajar terdekat (satuan), span = panjang potongan garis yang diuji (satuan)
+  function edgeShift(ctx, ht, edge, sep, span) {
+    const horiz = edge < 2, fixed = (edge === 0 || edge === 2) ? 0 : 1;
+    const pt = (s, d) => horiz ? apply(ht, s, fixed + d) : apply(ht, fixed + d, s);
+    const base = [], nrm = [], tng = [], sepPx = [], spanPx = [];
+    for (let k = 0; k < EK; k++) {
+      const s = k / (EK - 1), p = pt(s, 0), q = pt(s, sep);
+      const a = horiz ? apply(ht, Math.min(s + 0.01, 1), fixed) : apply(ht, fixed, Math.min(s + 0.01, 1));
+      const b = horiz ? apply(ht, Math.max(s - 0.01, 0), fixed) : apply(ht, fixed, Math.max(s - 0.01, 0));
+      base.push(p); sepPx.push(Math.hypot(q[0] - p[0], q[1] - p[1]));
+      nrm.push([(q[0] - p[0]) / sepPx[k], (q[1] - p[1]) / sepPx[k]]);
+      const tl = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      tng.push([(a[0] - b[0]) / tl, (a[1] - b[1]) / tl]); spanPx.push(tl / 0.02 * span);
+    }
+    // kegelapan potongan garis sejajar tepi pada jarak d; diuji beberapa kemiringan kecil
+    const darkAt = (k, d) => {
+      let best = 0;
+      for (const tilt of [0, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24]) {
+        let c = 0;
+        for (let j = -7; j <= 7; j++) { const o = j * spanPx[k] / 14, e = d + tilt * o; c += dark(ctx, base[k][0] + e * nrm[k][0] + o * tng[k][0], base[k][1] + e * nrm[k][1] + o * tng[k][1]); }
+        if (c > best) best = c;
+      }
+      return best / 15;
+    };
+    // pencarian awal: garis terluar yang cukup gelap (nrm selalu ke dalam tabel)
+    const outermost = (k, r) => {
+      let bestD = null, bestV = 0;
+      for (let d = -r; d <= r; d += 0.5) {
+        const v = darkAt(k, d);
+        if (v >= 0.75) {
+          if (bestD === null || d - bestD > 0.15 * sepPx[k]) { if (bestD !== null) return bestD; bestD = d; bestV = v; }
+          else if (v > bestV) { bestD = d; bestV = v; }
+        }
+      }
+      return bestD;
+    };
+    const search = (k, c, r) => {
+      let best = -1, bd = 0;
+      for (let d = c - r; d <= c + r; d += 0.5) { const v = darkAt(k, d); if (v > best || (v === best && Math.abs(d) < Math.abs(bd))) { best = v; bd = d; } }
+      return best >= 0.6 ? bd : null;
+    };
+    // titik tengah dicari luas, lalu tepi ditelusuri ke kedua ujung sedikit demi sedikit
+    const mid = Math.floor(EK / 2), raw = new Array(EK).fill(null);
+    raw[mid] = outermost(mid, 0.5 * sepPx[mid]) ?? search(mid, 0, 0.4 * sepPx[mid]);
+    let prev = raw[mid] ?? 0;
+    for (let k = mid + 1; k < EK; k++) { raw[k] = search(k, prev, 0.12 * sepPx[k]); prev = raw[k] ?? prev; }
+    prev = raw[mid] ?? 0;
+    for (let k = mid - 1; k >= 0; k--) { raw[k] = search(k, prev, 0.12 * sepPx[k]); prev = raw[k] ?? prev; }
+    const known = raw.map((v, i) => v === null ? -1 : i).filter(i => i >= 0);
+    const f = raw.map((v, i) => v !== null ? v : known.length ? raw[known.reduce((a, b) => Math.abs(b - i) < Math.abs(a - i) ? b : a)] : 0);
+    const d2 = f.map((_, i) => { const w = []; for (let j = Math.max(0, i - 2); j <= Math.min(EK - 1, i + 2); j++) w.push(f[j]); w.sort((a, b) => a - b); return w[Math.floor(w.length / 2)]; });
+    return d2.map((d, i) => [d * nrm[i][0], d * nrm[i][1]]);
+  }
+  function makeTableMap(ctx, ht, t) {
+    const xs = L.xLines[t], col = Math.min(...[0, 1, 2, 3, 4].map(i => xs[i + 1] - xs[i])) / (xs[5] - xs[0]), row = 1 / L.ROWS;
+    return tableMap(ht, edgeShift(ctx, ht, 0, row, 0.5 * col), edgeShift(ctx, ht, 1, -row, 0.5 * col), edgeShift(ctx, ht, 2, col, 1.2 * row), edgeShift(ctx, ht, 3, -col, 1.2 * row));
+  }
+
   // ---------- garis kisi ----------
-  function gridLines(ctx, H, expected, vertical, win) {
+  function gridLines(ctx, M, expected, vertical, win) {
     const lo = -win - 0.01, hi = 1 + win + 0.01, bins = vertical ? 700 : 1400, m = vertical ? 150 : 60, prof = new Float64Array(bins);
     for (let k = 0; k < bins; k++) {
       const a = lo + (k + 0.5) * (hi - lo) / bins; let c = 0;
-      for (let j = 0; j < m; j++) { const t = 0.01 + (j + 0.5) * 0.98 / m, p = vertical ? apply(H, a, t) : apply(H, t, a); c += dark(ctx, p[0], p[1]); }
+      for (let j = 0; j < m; j++) { const t = 0.01 + (j + 0.5) * 0.98 / m, p = vertical ? M.map(a, t) : M.map(t, a); c += dark(ctx, p[0], p[1]); }
       prof[k] = c / m;
     }
     const sm = k => prof[k] + (k > 0 ? prof[k - 1] : 0) + (k < bins - 1 ? prof[k + 1] : 0);
@@ -214,10 +289,10 @@ const OMR = (() => {
 
   // ---------- analisis kotak ----------
   const NX = 60, NY = 30;
-  function rawCell(ctx, H, u0, u1, v0, v1) {
+  function rawCell(ctx, M, u0, u1, v0, v1) {
     const du = (u1 - u0) * 0.08, dv = (v1 - v0) * 0.15, m = new Uint8Array(NX * NY); let cnt = 0;
     for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
-      const p = apply(H, u0 + du + (i + 0.5) * (u1 - u0 - 2 * du) / NX, v0 + dv + (j + 0.5) * (v1 - v0 - 2 * dv) / NY);
+      const p = M.map(u0 + du + (i + 0.5) * (u1 - u0 - 2 * du) / NX, v0 + dv + (j + 0.5) * (v1 - v0 - 2 * dv) / NY);
       const d = dark(ctx, p[0], p[1]); m[j * NX + i] = d; cnt += d;
     }
     return { m, fill: cnt / (NX * NY) };
@@ -307,14 +382,16 @@ const OMR = (() => {
     const th = Object.assign({}, DEF, opt.th || {}), G = img.g ? img : toGray(img), ctx = makeCtx(G, 11), n = opt.n;
     const loc = locate(ctx);
     if (!loc) return { ok: false, error: 'Tabel jawaban tidak ditemukan. Pastikan kedua tabel (1–25 dan 26–50) terlihat utuh, lembar rata, dan cahaya cukup.' };
-    const LET = ['A', 'B', 'C', 'D', 'E'], answers = [];
+    const LET = ['A', 'B', 'C', 'D', 'E'], answers = [], grids = [];
     for (let t = 0; t < 2 && t * L.ROWS < n; t++) {
       const ht = homography([[0, 0], [1, 0], [1, 1], [0, 1]], loc.tables[t]);
       if (!ht) return { ok: false, error: 'Tabel jawaban tidak terbaca.' };
+      const tm = makeTableMap(ctx, ht, t);
       const x0 = L.xLines[t], ex = x0.map(x => (x - x0[0]) / (x0[5] - x0[0])), ey = [...Array(L.ROWS + 1)].map((_, i) => i / L.ROWS);
-      const xl = gridLines(ctx, ht, ex, true, 0.045), yl = gridLines(ctx, ht, ey, false, 0.012);
+      const xl = gridLines(ctx, tm, ex, true, 0.045), yl = gridLines(ctx, tm, ey, false, 0.012);
       if (!xl || !yl) return { ok: false, error: 'Garis tabel jawaban tidak terbaca jelas. Foto ulang lebih dekat, tegak lurus, dan tidak buram.' };
-      const raw = [...Array(L.ROWS)].map((_, r) => [0, 1, 2, 3, 4].map(o => rawCell(ctx, ht, xl[o], xl[o + 1], yl[r], yl[r + 1])));
+      grids.push({ map: tm, xl, yl });
+      const raw = [...Array(L.ROWS)].map((_, r) => [0, 1, 2, 3, 4].map(o => rawCell(ctx, tm, xl[o], xl[o + 1], yl[r], yl[r + 1])));
       // tinta huruf cetak + bayangan = kuartil bawah isi kotak pada 13 baris terdekat di kolom yang sama
       const base = [...Array(L.ROWS)].map((_, r) => { const lo = Math.max(0, Math.min(r - 6, L.ROWS - 13)); return [0, 1, 2, 3, 4].map(o => raw.slice(lo, lo + 13).map(x => x[o].fill).sort((a, b) => a - b)[3]); });
       const letter = [0, 1, 2, 3, 4].map(o => letterMask(raw.map(r => r[o])));
@@ -328,16 +405,28 @@ const OMR = (() => {
         }), LET));
       }
     }
-    return { ok: true, H: loc.page, answers };
+    return { ok: true, H: loc.page, answers, grids };
   }
 
   // render lembar lurus (untuk tinjauan) ke canvas
-  function renderWarp(srcCanvas, H, scale) {
+  // titik halaman (mm) → piksel foto; di dalam tabel memakai kisi yang dipakai membaca, agar kotak tinjauan pas
+  function pageToPhoto(H, grids, x, y) {
+    for (let t = 0; t < (grids || []).length; t++) {
+      const xs = L.xLines[t];
+      if (x < xs[0] || x > xs[5] || y < L.yTop[t] || y > L.yBot[t]) continue;
+      const g = grids[t], rh = (L.yBot[t] - L.yTop[t]) / L.ROWS, r = Math.min(L.ROWS - 1, Math.max(0, Math.floor((y - L.yTop[t]) / rh)));
+      let o = 0; while (o < 4 && x > xs[o + 1]) o++;
+      const fx = (x - xs[o]) / (xs[o + 1] - xs[o]), fy = (y - L.yTop[t] - r * rh) / rh;
+      return g.map.map(g.xl[o] + fx * (g.xl[o + 1] - g.xl[o]), g.yl[r] + fy * (g.yl[r + 1] - g.yl[r]));
+    }
+    return apply(H, x, y);
+  }
+  function renderWarp(srcCanvas, H, scale, grids) {
     const sw = srcCanvas.width, sh = srcCanvas.height, sd = srcCanvas.getContext('2d').getImageData(0, 0, sw, sh).data;
     const W = Math.round(L.W * scale), Hh = Math.round(L.H * scale), c = document.createElement('canvas'); c.width = W; c.height = Hh;
     const cx = c.getContext('2d'), out = cx.createImageData(W, Hh), od = out.data;
     for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) {
-      const [u, v] = apply(H, (x + 0.5) / scale, (y + 0.5) / scale), xi = u | 0, yi = v | 0, o = (y * W + x) * 4;
+      const [u, v] = pageToPhoto(H, grids, (x + 0.5) / scale, (y + 0.5) / scale), xi = u | 0, yi = v | 0, o = (y * W + x) * 4;
       if (u >= 0 && v >= 0 && xi < sw && yi < sh) { const s = (yi * sw + xi) * 4; od[o] = sd[s]; od[o + 1] = sd[s + 1]; od[o + 2] = sd[s + 2]; }
       else od[o] = od[o + 1] = od[o + 2] = 200;
       od[o + 3] = 255;

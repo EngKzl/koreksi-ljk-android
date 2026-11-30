@@ -66,12 +66,48 @@ data class Cell(val st: String, val fill: Double, val extra: Double, val strike:
 /** marks: "kosong" | "x" | "tanda" | "coret" ; status: ok | ragu | ganda | kosong */
 data class Decision(val choice: String?, val status: String, val note: String, val marks: List<String>, val cells: List<Cell> = emptyList())
 
+/**
+ * Peta persegi satuan tabel (u = kiri→kanan, v = atas→bawah) → piksel foto:
+ * homografi [ht] ditambah koreksi lengkung tepi (interpolasi Coons dari pergeseran keempat tepi),
+ * agar kisi kotak ikut melengkung bila kertas melengkung.
+ */
+class TableMap(val ht: DoubleArray, private val rT: Array<DoubleArray>, private val rB: Array<DoubleArray>,
+               private val rL: Array<DoubleArray>, private val rR: Array<DoubleArray>) {
+    private fun at(r: Array<DoubleArray>, s: Double): DoubleArray {
+        val k = r.size - 1
+        val f = s.coerceIn(0.0, 1.0) * k
+        val i = min(f.toInt(), k - 1)
+        val w = f - i
+        return doubleArrayOf(r[i][0] * (1 - w) + r[i + 1][0] * w, r[i][1] * (1 - w) + r[i + 1][1] * w)
+    }
+    private val c00 = mid(rT.first(), rL.first())
+    private val c10 = mid(rT.last(), rR.first())
+    private val c01 = mid(rB.first(), rL.last())
+    private val c11 = mid(rB.last(), rR.last())
+    private fun mid(a: DoubleArray, b: DoubleArray) = doubleArrayOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+    fun map(u: Double, v: Double): DoubleArray {
+        val p = Omr.apply(ht, u, v)
+        val t = at(rT, u); val b = at(rB, u); val l = at(rL, v); val r = at(rR, v)
+        val uc = u.coerceIn(0.0, 1.0); val vc = v.coerceIn(0.0, 1.0)
+        for (k in 0..1) {
+            p[k] += (1 - vc) * t[k] + vc * b[k] + (1 - uc) * l[k] + uc * r[k] -
+                ((1 - uc) * (1 - vc) * c00[k] + uc * (1 - vc) * c10[k] + (1 - uc) * vc * c01[k] + uc * vc * c11[k])
+        }
+        return p
+    }
+}
+
+/** Kisi satu tabel yang dipakai membaca: peta [map] dan garis kolom [xl] / baris [yl] (koordinat satuan). */
+class TableGrid(val map: TableMap, val xl: DoubleArray, val yl: DoubleArray)
+
 data class SheetResult(
     val ok: Boolean,
     val error: String? = null,
     /** Homografi mm-halaman → piksel foto. */
     val H: DoubleArray? = null,
     val answers: List<Decision> = emptyList(),
+    val grids: List<TableGrid> = emptyList(),
 )
 
 /** Konteks ambang adaptif berbasis citra integral. */
@@ -368,7 +404,7 @@ object Omr {
      * Cari posisi garis kisi sepanjang satu sumbu tabel (koordinat 0..1).
      * [vertical] = garis tegak (posisi sepanjang u). Mengembalikan null bila terlalu sedikit garis ditemukan.
      */
-    private fun gridLines(ctx: Ctx, H: DoubleArray, expected: DoubleArray, vertical: Boolean, win: Double): DoubleArray? {
+    private fun gridLines(ctx: Ctx, M: TableMap, expected: DoubleArray, vertical: Boolean, win: Double): DoubleArray? {
         val lo = -win - 0.01; val hi = 1 + win + 0.01
         val bins = if (vertical) 700 else 1400
         val m = if (vertical) 150 else 60
@@ -378,7 +414,7 @@ object Omr {
             var c = 0
             for (j in 0 until m) {
                 val t = 0.01 + (j + 0.5) * 0.98 / m
-                val p = if (vertical) apply(H, a, t) else apply(H, t, a)
+                val p = if (vertical) M.map(a, t) else M.map(t, a)
                 c += ctx.dark(p[0], p[1])
             }
             prof[k] = c.toDouble() / m
@@ -504,12 +540,12 @@ object Omr {
 
     private class Raw(val m: IntArray, val fill: Double)
 
-    private fun rawCell(ctx: Ctx, H: DoubleArray, u0: Double, u1: Double, v0: Double, v1: Double): Raw {
+    private fun rawCell(ctx: Ctx, M: TableMap, u0: Double, u1: Double, v0: Double, v1: Double): Raw {
         val du = (u1 - u0) * 0.08; val dv = (v1 - v0) * 0.15
         val m = IntArray(NX * NY)
         var cnt = 0
         for (j in 0 until NY) for (i in 0 until NX) {
-            val p = apply(H, u0 + du + (i + 0.5) * (u1 - u0 - 2 * du) / NX, v0 + dv + (j + 0.5) * (v1 - v0 - 2 * dv) / NY)
+            val p = M.map(u0 + du + (i + 0.5) * (u1 - u0 - 2 * du) / NX, v0 + dv + (j + 0.5) * (v1 - v0 - 2 * dv) / NY)
             val d = ctx.dark(p[0], p[1]); m[j * NX + i] = d; cnt += d
         }
         return Raw(m, cnt.toDouble() / (NX * NY))
@@ -547,22 +583,118 @@ object Omr {
         return Decision(choice?.let { labels[it] }, status, note, cells.map { it.st }, cells)
     }
 
+    // ---------- Lengkung tepi tabel ----------
+    private const val EK = 41
+
+    /**
+     * Pergeseran (piksel, vektor) tepi tabel yang sebenarnya terhadap tepi lurus homografi, pada EK titik sepanjang tepi.
+     * edge: 0 atas (v=0), 1 bawah (v=1), 2 kiri (u=0), 3 kanan (u=1). [sep] = jarak ke garis sejajar terdekat (satuan),
+     * [span] = panjang potongan garis yang diuji (satuan, sepanjang tepi) — cukup panjang agar angka/huruf tidak dikira garis.
+     */
+    private fun edgeShift(ctx: Ctx, ht: DoubleArray, edge: Int, sep: Double, span: Double): Array<DoubleArray> {
+        val horiz = edge < 2
+        val fixed = if (edge == 0 || edge == 2) 0.0 else 1.0
+        fun pt(s: Double, d: Double) = if (horiz) apply(ht, s, fixed + d) else apply(ht, fixed + d, s)
+        val dist = DoubleArray(EK); val nrm = Array(EK) { DoubleArray(2) }; val tng = Array(EK) { DoubleArray(2) }
+        val sepPx = DoubleArray(EK); val spanPx = DoubleArray(EK); val base = Array(EK) { DoubleArray(2) }
+        for (k in 0 until EK) {
+            val s = k.toDouble() / (EK - 1)
+            val p = pt(s, 0.0); base[k] = p
+            val q = pt(s, sep); val a = if (horiz) apply(ht, min(s + 0.01, 1.0), fixed) else apply(ht, fixed, min(s + 0.01, 1.0))
+            val b = if (horiz) apply(ht, max(s - 0.01, 0.0), fixed) else apply(ht, fixed, max(s - 0.01, 0.0))
+            sepPx[k] = hypot(q[0] - p[0], q[1] - p[1])
+            nrm[k] = doubleArrayOf((q[0] - p[0]) / sepPx[k], (q[1] - p[1]) / sepPx[k])
+            val tl = hypot(a[0] - b[0], a[1] - b[1])
+            tng[k] = doubleArrayOf((a[0] - b[0]) / tl, (a[1] - b[1]) / tl)
+            spanPx[k] = tl / 0.02 * span
+        }
+        // kegelapan potongan garis sejajar tepi pada jarak d; diuji beberapa kemiringan kecil karena tepi yang
+        // melengkung tidak lagi sejajar tepi lurus homografi
+        fun dark(k: Int, d: Double): Double {
+            var best = 0
+            for (tilt in doubleArrayOf(0.0, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24)) {
+                var c = 0
+                for (j in -7..7) {
+                    val o = j * spanPx[k] / 14
+                    val e = d + tilt * o
+                    c += ctx.dark(base[k][0] + e * nrm[k][0] + o * tng[k][0], base[k][1] + e * nrm[k][1] + o * tng[k][1])
+                }
+                if (c > best) best = c
+            }
+            return best / 15.0
+        }
+        // pencarian awal: garis terluar (d paling negatif; arah nrm selalu ke dalam tabel) yang cukup gelap,
+        // agar tidak tertukar dengan garis kolom/baris di dalam tabel
+        fun outermost(k: Int, r: Double): Double? {
+            var d = -r
+            var bestD: Double? = null; var bestV = 0.0
+            while (d <= r) {
+                val v = dark(k, d)
+                if (v >= 0.75) {
+                    if (bestD == null || (d - bestD > 0.15 * sepPx[k])) { if (bestD != null) return bestD; bestD = d; bestV = v }
+                    else if (v > bestV) { bestD = d; bestV = v }
+                }
+                d += 0.5
+            }
+            return bestD
+        }
+        fun search(k: Int, c: Double, r: Double): Double? {
+            var best = -1.0; var bd = 0.0
+            var d = c - r
+            while (d <= c + r) {
+                val v = dark(k, d)
+                if (v > best || (v == best && abs(d) < abs(bd))) { best = v; bd = d }
+                d += 0.5
+            }
+            return if (best >= 0.6) bd else null
+        }
+        fun smooth(a: Array<Double?>, w: Int): DoubleArray {
+            val known = a.indices.filter { a[it] != null }
+            if (known.isEmpty()) return DoubleArray(EK)
+            val f = DoubleArray(EK) { i -> a[i] ?: a[known.minByOrNull { abs(it - i) }!!]!! }
+            return DoubleArray(EK) { i -> (max(0, i - w)..min(EK - 1, i + w)).map { f[it] }.sorted().let { it[it.size / 2] } }
+        }
+        // titik tengah tepi dicari luas; dari situ tepi ditelusuri ke kedua ujung sedikit demi sedikit,
+        // sehingga lengkungan besar pun terikuti tanpa melompat ke garis sejajar terdekat
+        val mid = EK / 2
+        val raw = arrayOfNulls<Double>(EK)
+        raw[mid] = outermost(mid, 0.5 * sepPx[mid]) ?: search(mid, 0.0, 0.4 * sepPx[mid])
+        var prev = raw[mid] ?: 0.0
+        for (k in mid + 1 until EK) { raw[k] = search(k, prev, 0.12 * sepPx[k]); prev = raw[k] ?: prev }
+        prev = raw[mid] ?: 0.0
+        for (k in mid - 1 downTo 0) { raw[k] = search(k, prev, 0.12 * sepPx[k]); prev = raw[k] ?: prev }
+        val d2 = smooth(raw, 2)
+        return Array(EK) { doubleArrayOf(d2[it] * nrm[it][0], d2[it] * nrm[it][1]) }
+    }
+
+    private fun tableMap(ctx: Ctx, ht: DoubleArray, t: Int): TableMap {
+        val xs = Layout.xLines[t]
+        val col = (0 until 5).minOf { xs[it + 1] - xs[it] } / (xs[5] - xs[0])
+        val row = 1.0 / Layout.ROWS
+        return TableMap(ht,
+            edgeShift(ctx, ht, 0, row, 0.5 * col), edgeShift(ctx, ht, 1, -row, 0.5 * col),
+            edgeShift(ctx, ht, 2, col, 1.2 * row), edgeShift(ctx, ht, 3, -col, 1.2 * row))
+    }
+
     // ---------- Baca LJK lengkap ----------
     fun readSheet(G: Gray, n: Int, th: Thresholds = Thresholds()): SheetResult {
         val ctx = Ctx(G, 11)
         val loc = locate(ctx) ?: return SheetResult(false, "Tabel jawaban tidak ditemukan. Pastikan kedua tabel (1–25 dan 26–50) terlihat utuh, lembar rata, dan cahaya cukup.")
         val unit = arrayOf(doubleArrayOf(0.0, 0.0), doubleArrayOf(1.0, 0.0), doubleArrayOf(1.0, 1.0), doubleArrayOf(0.0, 1.0))
         val answers = ArrayList<Decision>()
+        val grids = ArrayList<TableGrid>()
         for (t in 0 until 2) {
             if (t * Layout.ROWS >= n) break
             val ht = homography(unit, loc.tables[t]) ?: return SheetResult(false, "Tabel jawaban tidak terbaca.")
+            val tm = tableMap(ctx, ht, t)
             val xl0 = Layout.xLines[t]
             val ex = DoubleArray(6) { (xl0[it] - xl0[0]) / (xl0[5] - xl0[0]) }
             val ey = DoubleArray(Layout.ROWS + 1) { it.toDouble() / Layout.ROWS }
-            val xl = gridLines(ctx, ht, ex, true, 0.045)
-            val yl = gridLines(ctx, ht, ey, false, 0.012)
+            val xl = gridLines(ctx, tm, ex, true, 0.045)
+            val yl = gridLines(ctx, tm, ey, false, 0.012)
             if (xl == null || yl == null) return SheetResult(false, "Garis tabel jawaban tidak terbaca jelas. Foto ulang lebih dekat, tegak lurus, dan tidak buram.")
-            val raw = Array(Layout.ROWS) { r -> Array(5) { o -> rawCell(ctx, ht, xl[o], xl[o + 1], yl[r], yl[r + 1]) } }
+            grids.add(TableGrid(tm, xl, yl))
+            val raw = Array(Layout.ROWS) { r -> Array(5) { o -> rawCell(ctx, tm, xl[o], xl[o + 1], yl[r], yl[r + 1]) } }
             // tinta huruf cetak + bayangan = kuartil bawah isi kotak pada 13 baris terdekat di kolom yang sama
             val base = Array(Layout.ROWS) { r ->
                 val lo = max(0, min(r - 6, Layout.ROWS - 13))
@@ -589,15 +721,33 @@ object Omr {
                 answers.add(decide(cells, LET))
             }
         }
-        return SheetResult(true, null, loc.page, answers)
+        return SheetResult(true, null, loc.page, answers, grids)
+    }
+
+    /**
+     * Titik halaman (mm) → piksel foto. Di dalam tabel memakai kisi yang dipakai membaca ([grids]),
+     * sehingga kotak tata letak di gambar tinjauan tepat menutup kotak yang benar-benar dibaca.
+     */
+    fun pageToPhoto(H: DoubleArray, grids: List<TableGrid>, x: Double, y: Double): DoubleArray {
+        for ((t, g) in grids.withIndex()) {
+            val xs = Layout.xLines[t]
+            if (x < xs[0] || x > xs[5] || y < Layout.yTop[t] || y > Layout.yBot[t]) continue
+            val rh = (Layout.yBot[t] - Layout.yTop[t]) / Layout.ROWS
+            val r = ((y - Layout.yTop[t]) / rh).toInt().coerceIn(0, Layout.ROWS - 1)
+            var o = 0
+            while (o < 4 && x > xs[o + 1]) o++
+            val fx = (x - xs[o]) / (xs[o + 1] - xs[o]); val fy = (y - Layout.yTop[t] - r * rh) / rh
+            return g.map.map(g.xl[o] + fx * (g.xl[o + 1] - g.xl[o]), g.yl[r] + fy * (g.yl[r + 1] - g.yl[r]))
+        }
+        return apply(H, x, y)
     }
 
     /** Render lembar lurus (untuk tinjauan): piksel ARGB berukuran (210*scale)x(297*scale). */
-    fun warp(srcW: Int, srcH: Int, src: IntArray, H: DoubleArray, scale: Int): Triple<Int, Int, IntArray> {
+    fun warp(srcW: Int, srcH: Int, src: IntArray, H: DoubleArray, scale: Int, grids: List<TableGrid> = emptyList()): Triple<Int, Int, IntArray> {
         val w = (Layout.W * scale).toInt(); val h = (Layout.H * scale).toInt()
         val out = IntArray(w * h)
         for (y in 0 until h) for (x in 0 until w) {
-            val p = apply(H, (x + 0.5) / scale, (y + 0.5) / scale)
+            val p = pageToPhoto(H, grids, (x + 0.5) / scale, (y + 0.5) / scale)
             val xi = p[0].toInt(); val yi = p[1].toInt()
             out[y * w + x] = if (p[0] >= 0 && p[1] >= 0 && xi < srcW && yi < srcH) src[yi * srcW + xi] or (0xFF shl 24) else 0xFFC8C8C8.toInt()
         }

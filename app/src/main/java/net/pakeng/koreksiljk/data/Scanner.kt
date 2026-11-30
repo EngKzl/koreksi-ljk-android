@@ -44,7 +44,7 @@ object Scanner {
         bmp.recycle()
         val r = Omr.readSheet(Gray.fromArgb(w, h, px), n, th)
         if (!r.ok) return Scan(r, emptyList())
-        val (ww, wh, wp) = Omr.warp(w, h, px, r.H!!, 3)
+        val (ww, wh, wp) = Omr.warp(w, h, px, r.H!!, 3, r.grids)
         val out = Bitmap.createBitmap(wp, ww, wh, Bitmap.Config.ARGB_8888)
         imgFile.parentFile?.mkdirs()
         imgFile.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 75, it) }

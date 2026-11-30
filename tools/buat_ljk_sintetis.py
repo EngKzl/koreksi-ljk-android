@@ -7,6 +7,8 @@ from PIL import Image, ImageDraw, ImageFilter
 XL=[[33.30,46.02,58.76,70.48,81.16,93.09],[123.97,135.62,147.56,159.21,171.14,182.98]]
 YT=[91.0,90.8]; YB=[251.3,251.3]
 seed=int(sys.argv[1]); rot=int(sys.argv[2]); persp=float(sys.argv[3]); out=sys.argv[4]
+# opsional: lengkung kertas (bagian dari lebar/tinggi) dan potong bagian atas foto (bagian dari tinggi)
+bend=float(sys.argv[5]) if len(sys.argv)>5 else 0.0; cut=float(sys.argv[6]) if len(sys.argv)>6 else 0.0
 random.seed(seed); np.random.seed(seed)
 base=Image.open(os.path.join(os.path.dirname(__file__), '..', 'docs', 'contoh-ljk', 'ljk-kosong.jpg')).convert('RGB')
 SC=1.6; im=base.resize((int(base.width*SC),int(base.height*SC)),Image.LANCZOS)
@@ -46,7 +48,15 @@ for q in range(50):
 d.line([(380*SC,330*SC),(520*SC,318*SC)],fill=col,width=w)
 for q in range(0,50,3):
     cx,cy,cw,ch=cell(q,4); d.line([(cx+cw*.7,cy),(cx+cw*.8,cy+ch*.3),(cx+cw*1.1,cy-ch*.4)],fill=(200,30,30),width=w)
+# lengkung kertas: garis tegak membusur & melebar di tengah, garis mendatar sedikit membusur
 W,H=im.size
+if bend:
+    from scipy.ndimage import map_coordinates
+    yy,xx=np.mgrid[0:H,0:W].astype(float)
+    sy=np.sin(np.pi*yy/H); sx=np.sin(np.pi*xx/W)
+    dx=bend*W*sy*(0.6+0.8*xx/W); dy=0.4*bend*H*sx*(yy/H)
+    src=np.asarray(im).astype(float)
+    im=Image.fromarray(np.dstack([map_coordinates(src[...,c],[yy-dy,xx-dx],order=1,mode='nearest') for c in range(3)]).astype(np.uint8))
 bgc=random.choice([(90,70,50),(200,200,195),(40,40,45)])
 bg=Image.new('RGB',(int(W*1.25),int(H*1.2)),bgc); ow,oh=bg.size
 dx=lambda:random.uniform(-persp,persp)*W
@@ -64,6 +74,7 @@ arr=np.asarray(bg).astype(float); yy,xx=np.mgrid[0:oh,0:ow]
 g=0.62+0.3*(xx/ow)+0.2*(yy/oh)
 arr=arr*np.clip(g,0,1.1)[...,None]+np.random.normal(0,5,arr.shape)
 o=Image.fromarray(np.clip(arr,0,255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.1)).rotate(rot,expand=True,fillcolor=bgc)
+if cut: o=o.crop((0,int(o.height*cut),o.width,o.height))
 m=max(o.size)
 if m>2000: o=o.resize((o.width*2000//m,o.height*2000//m),Image.LANCZOS)
 o.save(out+'.jpg',quality=82); o.convert('L').save(out+'.pgm')

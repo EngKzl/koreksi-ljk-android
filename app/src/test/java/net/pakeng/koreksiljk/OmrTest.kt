@@ -36,7 +36,7 @@ class OmrTest {
     @Test
     fun readsSyntheticSheets() {
         var total = 0
-        for (s in listOf(13, 15, 16)) total += check(s)
+        for (s in listOf(13, 15, 16, 110, 114)) total += check(s)
         assertEquals("salah baca", 0, total)
     }
 }

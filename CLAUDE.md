@@ -31,7 +31,8 @@ Pemilik: Sugeng (guru TKR). Bahasa antarmuka & komunikasi: **Bahasa Indonesia**.
   (`foto-amri-xii-tsm1.txt`, format sama dengan berkas kunci uji) dan screenshot hasil HP-nya, serta foto kunci jawaban
   (`foto-kunci-xii-teknik-sepeda-motor.*`: foto miring 90°, kertas melengkung — kasus baris tabel kanan bergeser).
 - `tools/buat_ljk_sintetis.py` — membuat foto sintetis + kunci kebenaran; `tools/uji_web.js` — menguji mesin web.
-- Uji Android: `app/src/test/.../OmrTest.kt` (3 foto sintetis di `app/src/test/resources`).
+- Uji Android: `app/src/test/.../OmrTest.kt` (5 foto sintetis di `app/src/test/resources`, 2 di antaranya kertas melengkung).
+- Gambar tinjauan (`warp`) memakai kisi yang sama dengan pembacaan (`pageToPhoto`), jadi kotak berwarna di layar = kotak yang dibaca.
 
 ## LJK sekolah & aturan koreksi
 - Dua tabel 25 baris × A–E (soal 1–25 kiri, 26–50 kanan), maks 50 soal. Tanpa penanda khusus, tanpa no. absen/paket di lembar;
@@ -42,7 +43,10 @@ Pemilik: Sugeng (guru TKR). Bahasa antarmuka & komunikasi: **Bahasa Indonesia**.
 - Kelas: X/XI/XII · TSM, TKR, DKV, MP, AK, BR · rombel 1–6 (mis. "XI AK 2"). Rekap & Excel per kelas.
 
 ## Mesin baca (ringkas)
-Ambang adaptif → dua tabel (komponen berongga + garis RANSAC) → arah lembar dari tinta kop & nomor → garis kisi per tabel
+Ambang adaptif → dua tabel (komponen berongga + garis RANSAC) → arah lembar dari tinta kop & nomor →
+**peta tabel melengkung** (`TableMap`: homografi + pergeseran keempat tepi yang diukur pada 41 titik — titik tengah tepi
+dicari sebagai garis terluar, lalu ditelusuri ke ujung dengan beberapa kemiringan; digabung dengan interpolasi Coons) →
+garis kisi per tabel
 (garis kolom: dicari di sekitar posisi seragam; garis baris: **ditelusuri berurutan dari atas**, tiap garis dicari dekat
 garis sebelumnya + jarak baris, agar ikut bergeser pada kertas melengkung) →
 huruf cetak per kolom diabaikan → tinta tambahan = tanda.
@@ -57,7 +61,9 @@ huruf cetak per kolom diabaikan → tinta tambahan = tanda.
 ## Cara menguji
 - Web: `python3 tools/buat_ljk_sintetis.py <seed> <putar> <perspektif> /tmp/cek/sN` (beberapa kali) lalu `node tools/uji_web.js /tmp/cek`.
 - Android: `gradle :app:testDebugUnitTest` (di CI). Contoh guru `docs/contoh-ljk/ljk-terisi-contoh-guru.jpg` harus terbaca:
-  1 C · 2 C · 3 D · 4 ganda · 5 kosong · 6 C. Foto Amri dan foto kunci harus 50/50 sesuai berkas `.txt`-nya.
+  1 C · 2 C · 3 ganda (sejak v1.0.14: coretan B pendek, span 0,61 < `tSpan`; dulu D) · 4 ganda · 5 kosong · 6 C.
+  Foto Amri dan foto kunci harus 50/50 sesuai berkas `.txt`-nya.
+- Kertas melengkung: `python3 tools/buat_ljk_sintetis.py <seed> <putar> <perspektif> <out> <lengkung 0,01–0,05> <potong_atas 0–0,15>`.
 
 ## Riwayat
 - v1.0.7 rilis Android pertama · v1.0.8 pindah ke LJK asli sekolah + rekap per kelas
@@ -66,3 +72,5 @@ huruf cetak per kolom diabaikan → tinta tambahan = tanda.
 - v1.0.12 dasar per-baris & per-kolom lokal (bayangan/garis tabel tidak lagi jadi tanda "ragu"), syarat coretan diperketat.
   Foto Amri: 50/50 benar di resolusi 1300–2576 px, ragu turun dari 7–11 menjadi 1–6.
 - v1.0.13 garis baris ditelusuri berurutan (kertas melengkung). Foto kunci: dari 9–12 salah (soal 33–46) menjadi 50/50.
+- v1.0.14 tepi tabel melengkung diukur (TableMap) + gambar tinjauan memakai kisi pembacaan. 14 foto sintetis melengkung:
+  dari 22 salah menjadi 3 (lengkung sangat ekstrem). Contoh guru soal 3 kini GANDA.

@@ -201,7 +201,7 @@ async function handleFiles(files) {
       if (!r.ok) { errs.push(`${files[i].name}: ${r.error}`); continue; }
       const ans = r.answers.map(a => ({ c: a.choice, s: a.status, m: a.marks.map(m => ({ kosong: '.', x: 'x', tanda: 't', coret: 'c' }[m])).join(''), n: a.note }));
       if (MODE === 'kunci') { await saveKeyFromScan(E, paket, ans); okc++; continue; }
-      const rec = { id: uid(), examId: E.id, kelas: SET.kelas, nama: '', paket, ans, ovr: {}, img: OMR.renderWarp(cv, r.H, 3).toDataURL('image/jpeg', 0.72), ts: Date.now() };
+      const rec = { id: uid(), examId: E.id, kelas: SET.kelas, nama: '', paket, ans, ovr: {}, img: OMR.renderWarp(cv, r.H, 3, r.grids).toDataURL('image/jpeg', 0.72), ts: Date.now() };
       await DB.put('results', rec);
       SESSION.unshift(rec.id); last = rec.id; okc++;
     } catch (e) { errs.push(`${files[i].name}: ${e.message}`); }
