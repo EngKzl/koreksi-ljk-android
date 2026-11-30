@@ -36,7 +36,7 @@ class Store(private val ctx: Context) {
                 o.optJSONArray("results")?.let { a -> for (i in 0 until a.length()) results.add(resFrom(a.getJSONObject(i))) }
                 activeId = o.optString("active").ifEmpty { null }
                 kelas = o.optString("kelas", kelas)
-                o.optJSONObject("th3")?.let { t -> th = Thresholds(t.optDouble("tEmpty", th.tEmpty), t.optDouble("tMark", th.tMark), t.optDouble("tFull", th.tFull), t.optDouble("tStrike", th.tStrike)) }
+                o.optJSONObject("th4")?.let { t -> th = Thresholds(t.optDouble("tEmpty", th.tEmpty), t.optDouble("tMark", th.tMark), t.optDouble("tFull", th.tFull), t.optDouble("tStrike", th.tStrike)) }
             } catch (_: Exception) { }
         }
         exams.sortByDescending { it.created }
@@ -50,7 +50,7 @@ class Store(private val ctx: Context) {
         o.put("results", JSONArray().apply { results.forEach { put(resTo(it, false)) } })
         o.put("active", activeId ?: "")
         o.put("kelas", kelas)
-        o.put("th3", JSONObject().put("tEmpty", th.tEmpty).put("tMark", th.tMark).put("tFull", th.tFull).put("tStrike", th.tStrike))
+        o.put("th4", JSONObject().put("tEmpty", th.tEmpty).put("tMark", th.tMark).put("tFull", th.tFull).put("tStrike", th.tStrike))
         val tmp = File(ctx.filesDir, "data.json.tmp")
         tmp.writeText(o.toString())
         tmp.renameTo(dataFile)

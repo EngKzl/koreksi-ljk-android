@@ -59,7 +59,7 @@ object Layout {
  * tFull = kotak dihitamkan, tStrike = panjang garis mendatar (pembatalan) dalam satuan tebal goresan,
  * tSpan = panjang garis itu relatif lebar seluruh tanda (coretan membentang melintasi silang; silang biasa tidak).
  */
-data class Thresholds(val tEmpty: Double = 0.03, val tMark: Double = 0.055, val tFull: Double = 0.6, val tStrike: Double = 4.0, val tSpan: Double = 0.64)
+data class Thresholds(val tEmpty: Double = 0.03, val tMark: Double = 0.055, val tFull: Double = 0.6, val tStrike: Double = 6.0, val tSpan: Double = 0.7)
 
 data class Cell(val st: String, val fill: Double, val extra: Double, val strike: Double, val span: Double = 0.0)
 
@@ -541,17 +541,23 @@ object Omr {
             val yl = gridLines(ctx, ht, ey, false, 0.012)
             if (xl == null || yl == null) return SheetResult(false, "Garis tabel jawaban tidak terbaca jelas. Foto ulang lebih dekat, tegak lurus, dan tidak buram.")
             val raw = Array(Layout.ROWS) { r -> Array(5) { o -> rawCell(ctx, ht, xl[o], xl[o + 1], yl[r], yl[r + 1]) } }
-            // tinta huruf cetak tiap kolom = kuartil bawah isi kotak kolom itu
-            val base = DoubleArray(5) { o -> raw.map { it[o].fill }.sorted()[Layout.ROWS / 4] }
+            // tinta huruf cetak + bayangan = kuartil bawah isi kotak pada 13 baris terdekat di kolom yang sama
+            val base = Array(Layout.ROWS) { r ->
+                val lo = max(0, min(r - 6, Layout.ROWS - 13))
+                DoubleArray(5) { o -> (lo until lo + 13).map { raw[it][o].fill }.sorted()[3] }
+            }
             val letter = Array(5) { o -> letterMask(raw.map { it[o] }) }
             for (r in 0 until Layout.ROWS) {
                 if (t * Layout.ROWS + r >= n) break
+                // garis tabel/bayangan yang melintasi seluruh baris: kurangi nilai terendah ke-2 baris itu
+                // (tetap benar walau 3 kotak bertanda, mis. dua coretan + satu jawaban)
+                val rowAdj = max(0.0, (0 until 5).map { raw[r][it].fill - base[r][it] }.sorted()[1])
                 val cells = (0 until 5).map { o ->
                     val c = raw[r][o]
-                    val extra = c.fill - base[o]
+                    val extra = c.fill - base[r][o] - rowAdj
                     val (strike, span) = strikeLen(c.m, letter[o])
                     val st = when {
-                        c.fill >= th.tFull || (strike >= th.tStrike && span >= th.tSpan) -> "coret"
+                        c.fill >= th.tFull || (extra >= th.tMark && strike >= th.tStrike && span >= th.tSpan) -> "coret"
                         extra >= th.tMark -> "x"
                         extra >= th.tEmpty -> "tanda"
                         else -> "kosong"

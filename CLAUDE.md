@@ -27,7 +27,8 @@ Pemilik: Sugeng (guru TKR). Bahasa antarmuka & komunikasi: **Bahasa Indonesia**.
   **setiap perubahan mesin baca harus dilakukan di keduanya.** Build: `node web/build.js <versi>` → `web/dist/`.
 - `worker.js` — Worker Cloudflare.
 - `docs/contoh-ljk/` — scan LJK kosong (dasar pengukuran tata letak), contoh terisi dari guru (acuan aturan tanda),
-  screenshot hasil HP v1.0.9 (kasus silang tak sempurna terbaca coretan).
+  screenshot hasil HP v1.0.9 (kasus silang tak sempurna terbaca coretan), foto asli LJK Amri (XII TSM 1) + jawaban benarnya
+  (`foto-amri-xii-tsm1.txt`, format sama dengan berkas kunci uji) dan screenshot hasil HP-nya.
 - `tools/buat_ljk_sintetis.py` — membuat foto sintetis + kunci kebenaran; `tools/uji_web.js` — menguji mesin web.
 - Uji Android: `app/src/test/.../OmrTest.kt` (3 foto sintetis di `app/src/test/resources`).
 
@@ -42,16 +43,22 @@ Pemilik: Sugeng (guru TKR). Bahasa antarmuka & komunikasi: **Bahasa Indonesia**.
 ## Mesin baca (ringkas)
 Ambang adaptif → dua tabel (komponen berongga + garis RANSAC) → arah lembar dari tinta kop & nomor → garis kisi per tabel →
 huruf cetak per kolom diabaikan → tinta tambahan = tanda.
-Ambang: `tEmpty` 0,03 · `tMark` 0,055 · `tFull` 0,6 · `tStrike` 4,0 · `tSpan` 0,64.
-Coretan butuh dua syarat: garis mendatar panjang relatif tebal goresan (`tStrike`) **dan** membentang hampir selebar tanda (`tSpan`).
-Data acuan v1.0.10: coretan asli span 0,665–0,85; silang biasa span ≤0,62 bila strike ≥4 — margin sempit, tinjau dengan foto baru bila ada salah baca.
+- Tinta tambahan = isi kotak − dasar kolom (kuartil bawah 13 baris terdekat, menyerap bayangan) − nilai terendah ke-2 di baris itu
+  (menyerap garis tabel/bayangan yang melintasi seluruh baris).
+- Ambang: `tEmpty` 0,03 · `tMark` 0,055 · `tFull` 0,6 · `tStrike` 6,0 · `tSpan` 0,7.
+- Coretan butuh tiga syarat: tinta ≥ `tMark`, garis mendatar panjang relatif tebal goresan (`tStrike`), **dan** membentang hampir
+  selebar tanda (`tSpan`). Sengaja ketat: lebih baik coretan terlewat (jadi GANDA, ditandai oranye) daripada silang sah hilang.
+- Pengaturan tersimpan memakai kunci `th4` (Android) / `ljk-set4` (web); naikkan kuncinya bila default ambang diubah.
+- Acuan: coretan contoh guru strike 7,7–12,7 / span 0,71–0,85. Coretan Afdal soal 41 (span 0,665) kini terbaca GANDA.
 
 ## Cara menguji
 - Web: `python3 tools/buat_ljk_sintetis.py <seed> <putar> <perspektif> /tmp/cek/sN` (beberapa kali) lalu `node tools/uji_web.js /tmp/cek`.
 - Android: `gradle :app:testDebugUnitTest` (di CI). Contoh guru `docs/contoh-ljk/ljk-terisi-contoh-guru.jpg` harus terbaca:
-  1 C · 2 C · 3 D · 4 ganda · 5 kosong · 6 C.
+  1 C · 2 C · 3 D · 4 ganda · 5 kosong · 6 C. Foto Amri harus 50/50 sesuai `foto-amri-xii-tsm1.txt`.
 
 ## Riwayat
 - v1.0.7 rilis Android pertama · v1.0.8 pindah ke LJK asli sekolah + rekap per kelas
 - v1.0.9 web ikut format baru, copyright, web+APK satu rilis, Worker pengambil rilis
 - v1.0.10 silang tak sempurna tidak lagi terbaca coretan (syarat `tSpan`)
+- v1.0.12 dasar per-baris & per-kolom lokal (bayangan/garis tabel tidak lagi jadi tanda "ragu"), syarat coretan diperketat.
+  Foto Amri: 50/50 benar di resolusi 1300–2576 px, ragu turun dari 7–11 menjadi 1–6.

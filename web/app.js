@@ -29,8 +29,8 @@ const DB = (() => {
 })();
 
 /* ---------- Pengaturan ---------- */
-const SET = Object.assign({ kelas: 'X TSM 1', th: { ...OMR.DEF } }, JSON.parse(localStorage.getItem('ljk-set3') || '{}'));
-const saveSet = () => localStorage.setItem('ljk-set3', JSON.stringify(SET));
+const SET = Object.assign({ kelas: 'X TSM 1', th: { ...OMR.DEF } }, JSON.parse(localStorage.getItem('ljk-set4') || '{}'));
+const saveSet = () => localStorage.setItem('ljk-set4', JSON.stringify(SET));
 
 /* ---------- State ---------- */
 let EXAMS = [], ACTIVE = localStorage.getItem('ljk-active') || null, PAGE = 'ujian', MODE = 'siswa', RKELAS = null;

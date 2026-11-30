@@ -11,7 +11,7 @@ const OMR = (() => {
     const t = Math.floor(q / L.ROWS), r = q % L.ROWS, rh = (L.yBot[t] - L.yTop[t]) / L.ROWS;
     return { x: L.xLines[t][o], y: L.yTop[t] + r * rh, w: L.xLines[t][o + 1] - L.xLines[t][o], h: rh };
   };
-  const DEF = { tEmpty: 0.03, tMark: 0.055, tFull: 0.6, tStrike: 4.0, tSpan: 0.64 };
+  const DEF = { tEmpty: 0.03, tMark: 0.055, tFull: 0.6, tStrike: 6.0, tSpan: 0.7 };
 
   function toGray(img) {
     const { data, width: w, height: h } = img, g = new Uint8Array(w * h);
@@ -300,12 +300,15 @@ const OMR = (() => {
       const xl = gridLines(ctx, ht, ex, true, 0.045), yl = gridLines(ctx, ht, ey, false, 0.012);
       if (!xl || !yl) return { ok: false, error: 'Garis tabel jawaban tidak terbaca jelas. Foto ulang lebih dekat, tegak lurus, dan tidak buram.' };
       const raw = [...Array(L.ROWS)].map((_, r) => [0, 1, 2, 3, 4].map(o => rawCell(ctx, ht, xl[o], xl[o + 1], yl[r], yl[r + 1])));
-      const base = [0, 1, 2, 3, 4].map(o => raw.map(r => r[o].fill).sort((a, b) => a - b)[Math.floor(L.ROWS / 4)]);
+      // tinta huruf cetak + bayangan = kuartil bawah isi kotak pada 13 baris terdekat di kolom yang sama
+      const base = [...Array(L.ROWS)].map((_, r) => { const lo = Math.max(0, Math.min(r - 6, L.ROWS - 13)); return [0, 1, 2, 3, 4].map(o => raw.slice(lo, lo + 13).map(x => x[o].fill).sort((a, b) => a - b)[3]); });
       const letter = [0, 1, 2, 3, 4].map(o => letterMask(raw.map(r => r[o])));
       for (let r = 0; r < L.ROWS && t * L.ROWS + r < n; r++) {
+        // garis tabel/bayangan yang melintasi seluruh baris: kurangi nilai terendah ke-2 baris itu
+        const rowAdj = Math.max(0, [0, 1, 2, 3, 4].map(o => raw[r][o].fill - base[r][o]).sort((a, b) => a - b)[1]);
         answers.push(decide([0, 1, 2, 3, 4].map(o => {
-          const c = raw[r][o], extra = c.fill - base[o], [strike, span] = strikeLen(c.m, letter[o]);
-          const st = (c.fill >= th.tFull || (strike >= th.tStrike && span >= th.tSpan)) ? 'coret' : extra >= th.tMark ? 'x' : extra >= th.tEmpty ? 'tanda' : 'kosong';
+          const c = raw[r][o], extra = c.fill - base[r][o] - rowAdj, [strike, span] = strikeLen(c.m, letter[o]);
+          const st = (c.fill >= th.tFull || (extra >= th.tMark && strike >= th.tStrike && span >= th.tSpan)) ? 'coret' : extra >= th.tMark ? 'x' : extra >= th.tEmpty ? 'tanda' : 'kosong';
           return { st, extra, strike, span };
         }), LET));
       }
